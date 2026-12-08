@@ -1,0 +1,34 @@
+# ============================================================
+#  CONFIGURAÇÃO DO GARIMPEIRO
+#  Edite este arquivo para escolher o que o bot procura.
+#  (Tokens e senhas NÃO vão aqui: ficam nos "Secrets" do GitHub)
+# ============================================================
+
+# De onde o bot lê as promoções (qualquer feed RSS funciona)
+feeds:
+  - nome: Oferta Esperta
+    url: https://www.ofertaesperta.com/feed
+
+# O que você quer garimpar.
+# Cada filtro dispara se o título tiver QUALQUER uma das palavras.
+# preco_max é opcional: ignora ofertas acima desse valor.
+# Maiúsculas e acentos não importam ("fritadeira" pega "Fritadeira").
+filtros:
+  - palavras: ["air fryer", "fritadeira eletrica"]
+    preco_max: 400
+
+  - palavras: ["rtx 4060", "rtx 5060", "rtx 5070", "placa de video"]
+
+  - palavras: ["ssd", "nvme"]
+    preco_max: 500
+
+  - palavras: ["ps5", "playstation 5", "nintendo switch", "xbox series"]
+
+  - palavras: ["smart tv", "monitor gamer"]
+    preco_max: 2500
+
+# Se o título tiver alguma destas, a oferta é descartada
+excluir: ["usado", "recondicionado", "capa", "pelicula", "suporte para"]
+
+# Máximo de mensagens por rodada (evita flood se aparecer muita coisa)
+max_por_rodada: 15
