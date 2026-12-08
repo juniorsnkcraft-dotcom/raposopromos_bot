@@ -26,7 +26,7 @@ PASTA = Path(__file__).parent
 ARQ_CONFIG = PASTA / "config.yaml"
 ARQ_VISTOS = PASTA / "vistos.json"
 LIMITE_VISTOS = 3000
-UA = {"User-Agent": "Mozilla/5.0 (garimpeiro-bot)"}
+UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.5", "Accept-Language": "pt-BR,pt;q=0.9"}
 
 
 # ---------------------------------------------------------------- utilidades
@@ -194,7 +194,7 @@ def main():
     teste = "--teste" in sys.argv
     config = yaml.safe_load(ARQ_CONFIG.read_text(encoding="utf-8"))
     vistos = carregar_vistos()
-    primeira_vez = vistos is None
+    primeira_vez = not vistos
     vistos = vistos or []
     ja_vi = set(vistos)
 
