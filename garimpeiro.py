@@ -1,19 +1,22 @@
 """
 Garimpeiro de promoções
 -----------------------
-Lê feeds RSS de promoções, filtra por palavra-chave/preço e
-compartilha as ofertas no Telegram e no WhatsApp.
+Busca suas palavras-chave direto na Shopee (API oficial de afiliados),
+filtra por desconto/preço e compartilha no Telegram e no WhatsApp
+com o SEU link de afiliado.
 
 Uso:
   python garimpeiro.py            -> roda normal (envia mensagens)
   python garimpeiro.py --teste    -> só mostra no terminal o que encontraria, não envia nada
 """
 
+import hashlib
 import html
 import json
 import os
 import re
 import sys
+import time
 import unicodedata
 from pathlib import Path
 from urllib.parse import quote
@@ -25,8 +28,11 @@ import yaml
 PASTA = Path(__file__).parent
 ARQ_CONFIG = PASTA / "config.yaml"
 ARQ_VISTOS = PASTA / "vistos.json"
-LIMITE_VISTOS = 3000
-UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36", "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.5", "Accept-Language": "pt-BR,pt;q=0.9"}
+LIMITE_VISTOS = 5000
+UA = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+    "Accept-Language": "pt-BR,pt;q=0.9",
+}
 
 
 # ---------------------------------------------------------------- utilidades
@@ -37,8 +43,17 @@ def normalizar(txt: str) -> str:
     return "".join(c for c in txt if not unicodedata.combining(c)).lower()
 
 
+def tem_palavra(palavra, texto_normalizado):
+    """Palavra inteira: 'ssd' não bate dentro de 'assdf', 'kit' não bate em 'kitchen'."""
+    return re.search(r"\b" + re.escape(normalizar(palavra)) + r"\b", texto_normalizado) is not None
+
+
+def excluida(titulo, config):
+    t = normalizar(titulo)
+    return any(tem_palavra(x, t) for x in config.get("excluir", []))
+
+
 def extrair_preco(txt: str):
-    """Acha o primeiro 'R$ 1.234,56' no texto e devolve 1234.56."""
     m = re.search(r"R\$\s*([\d.]+(?:,\d{1,2})?)", txt or "")
     if not m:
         return None
@@ -46,11 +61,6 @@ def extrair_preco(txt: str):
         return float(m.group(1).replace(".", "").replace(",", "."))
     except ValueError:
         return None
-
-
-def extrair_imagem(txt: str):
-    m = re.search(r'<img[^>]+src="([^"]+)"', txt or "")
-    return m.group(1) if m else None
 
 
 def formatar_preco(v):
@@ -62,85 +72,150 @@ def formatar_preco(v):
 def carregar_vistos():
     if ARQ_VISTOS.exists():
         return json.loads(ARQ_VISTOS.read_text(encoding="utf-8"))
-    return None  # primeira execução
+    return []
 
 
 def salvar_vistos(lista):
     ARQ_VISTOS.write_text(json.dumps(lista[-LIMITE_VISTOS:], ensure_ascii=False, indent=0), encoding="utf-8")
 
 
-# ---------------------------------------------------------------- garimpo
+# ---------------------------------------------------------------- fonte: Shopee
 
-def ler_feeds(config):
-    ofertas = []
-    for feed in config.get("feeds", []):
+SHOPEE_URL = "https://open-api.affiliate.shopee.com.br/graphql"
+SHOPEE_QUERY = """
+query($kw: String, $limit: Int) {
+  productOfferV2(keyword: $kw, sortType: 2, page: 1, limit: $limit) {
+    nodes {
+      itemId productName priceMin priceDiscountRate
+      imageUrl offerLink shopName sales ratingStar
+    }
+  }
+}
+"""
+
+
+def shopee_buscar(palavra, limite=20):
+    app_id, segredo = os.getenv("SHOPEE_APP_ID"), os.getenv("SHOPEE_SECRET")
+    corpo = json.dumps({"query": SHOPEE_QUERY, "variables": {"kw": palavra, "limit": limite}},
+                       separators=(",", ":"))
+    ts = str(int(time.time()))
+    assinatura = hashlib.sha256((app_id + ts + corpo + segredo).encode()).hexdigest()
+    r = requests.post(SHOPEE_URL, data=corpo, timeout=30, headers={
+        "Content-Type": "application/json",
+        "Authorization": f"SHA256 Credential={app_id}, Timestamp={ts}, Signature={assinatura}",
+    })
+    dados = r.json()
+    if dados.get("errors"):
+        raise RuntimeError(dados["errors"][0].get("message", dados["errors"]))
+    return dados["data"]["productOfferV2"]["nodes"] or []
+
+
+def garimpar_shopee(config):
+    if not (os.getenv("SHOPEE_APP_ID") and os.getenv("SHOPEE_SECRET")):
+        print("[shopee] sem SHOPEE_APP_ID/SHOPEE_SECRET, pulando")
+        return []
+    desconto_padrao = config.get("desconto_min", 20)
+    achados = []
+    for f in config.get("filtros", []):
+        teto = f.get("preco_max")
+        desc_min = f.get("desconto_min", desconto_padrao)
+        for palavra in f["palavras"]:
+            try:
+                produtos = shopee_buscar(palavra)
+            except Exception as e:
+                print(f"[shopee] erro buscando '{palavra}': {e}")
+                continue
+            for p in produtos:
+                titulo = p.get("productName", "")
+                preco = float(p.get("priceMin") or 0) or None
+                desconto = int(p.get("priceDiscountRate") or 0)
+                if not tem_palavra(palavra, normalizar(titulo)) or excluida(titulo, config):
+                    continue
+                if desconto < desc_min or (teto and preco and preco > teto):
+                    continue
+                antigo = round(preco / (1 - desconto / 100), 2) if preco and 0 < desconto < 100 else None
+                achados.append({
+                    # preço no id: se baixar mais, avisa de novo
+                    "id": f"shopee:{p['itemId']}:{preco}",
+                    "titulo": titulo,
+                    "link": p.get("offerLink"),
+                    "preco": preco,
+                    "preco_antigo": antigo,
+                    "desconto": desconto,
+                    "imagem": p.get("imageUrl"),
+                    "loja": "Shopee",
+                    "palavra": palavra,
+                })
+    return achados
+
+
+# ---------------------------------------------------------------- fonte: feeds RSS (opcional)
+
+def garimpar_feeds(config):
+    achados = []
+    for feed in config.get("feeds") or []:
         try:
             r = requests.get(feed["url"], headers=UA, timeout=20)
             r.raise_for_status()
             dados = feedparser.parse(r.content)
         except Exception as e:
-            print(f"[aviso] falha ao ler {feed['nome']}: {e}")
+            print(f"[feed] falha ao ler {feed['nome']}: {e}")
             continue
         for item in dados.entries:
             desc = item.get("summary", "") or item.get("description", "")
             titulo = html.unescape(item.get("title", "")).strip()
-            ofertas.append({
-                "id": item.get("id") or item.get("link"),
-                "titulo": titulo,
-                "link": item.get("link"),
-                "preco": extrair_preco(titulo) or extrair_preco(desc),
-                "imagem": extrair_imagem(desc),
-                "loja": feed["nome"],
-            })
-    return ofertas
-
-
-def tem_palavra(palavra, texto_normalizado):
-    """Palavra inteira: 'ssd' não bate dentro de 'assdf', 'kit' não bate em 'kitchen'."""
-    return re.search(r"\b" + re.escape(normalizar(palavra)) + r"\b", texto_normalizado) is not None
-
-
-def combina(oferta, config):
-    """Devolve a palavra do filtro que bateu (ou None)."""
-    t = normalizar(oferta["titulo"])
-    if any(tem_palavra(x, t) for x in config.get("excluir", [])):
-        return None
-    for f in config.get("filtros", []):
-        palavra = next((p for p in f["palavras"] if tem_palavra(p, t)), None)
-        if not palavra:
-            continue
-        teto = f.get("preco_max")
-        if teto and oferta["preco"] and oferta["preco"] > teto:
-            continue
-        return palavra
-    return None
+            t = normalizar(titulo)
+            if excluida(titulo, config):
+                continue
+            preco = extrair_preco(titulo) or extrair_preco(desc)
+            for f in config.get("filtros", []):
+                palavra = next((p for p in f["palavras"] if tem_palavra(p, t)), None)
+                if palavra and not (f.get("preco_max") and preco and preco > f["preco_max"]):
+                    img = re.search(r'<img[^>]+src="([^"]+)"', desc)
+                    achados.append({
+                        "id": item.get("id") or item.get("link"), "titulo": titulo, "link": item.get("link"),
+                        "preco": preco, "preco_antigo": None, "desconto": None,
+                        "imagem": img.group(1) if img else None, "loja": feed["nome"], "palavra": palavra,
+                    })
+                    break
+    return achados
 
 
 # ---------------------------------------------------------------- envio
 
-def texto_oferta(o, palavra):
+def linha_preco(o, html_mode=False):
     preco = formatar_preco(o["preco"])
+    if not preco:
+        return None
+    if o.get("preco_antigo"):
+        antigo = formatar_preco(o["preco_antigo"])
+        antigo = f"<s>{antigo}</s>" if html_mode else antigo
+        por = f"<b>{preco}</b>" if html_mode else preco
+        return f"💰 De {antigo} por {por} (-{o['desconto']}%)"
+    return f"💰 <b>{preco}</b>" if html_mode else f"💰 {preco}"
+
+
+def texto_oferta(o):
     linhas = [f"🔥 {o['titulo']}"]
-    if preco:
-        linhas.append(f"💰 {preco}")
-    linhas.append(f"🔎 #{palavra.replace(' ', '_')}")
+    if lp := linha_preco(o):
+        linhas.append(lp)
+    linhas.append(f"🏪 {o['loja']}")
     linhas.append(f"🛒 {o['link']}")
     return "\n".join(linhas)
 
 
-def enviar_telegram(o, palavra):
+def enviar_telegram(o):
     token = os.getenv("TELEGRAM_TOKEN")
     chats = [c.strip() for c in os.getenv("TELEGRAM_CHAT_IDS", "").split(",") if c.strip()]
     if not token or not chats:
         return
-    preco = formatar_preco(o["preco"])
     legenda = f"🔥 <b>{html.escape(o['titulo'])}</b>"
-    if preco:
-        legenda += f"\n💰 <b>{preco}</b>"
-    legenda += f"\n🔎 #{html.escape(palavra.replace(' ', '_'))}"
+    if lp := linha_preco(o, html_mode=True):
+        legenda += "\n" + lp
+    legenda += f"\n🏪 {html.escape(o['loja'])}  🔎 #{html.escape(o['palavra'].replace(' ', '_'))}"
     botoes = {"inline_keyboard": [[
         {"text": "🛒 Ver oferta", "url": o["link"]},
-        {"text": "📲 Mandar no WhatsApp", "url": "https://wa.me/?text=" + quote(texto_oferta(o, palavra))},
+        {"text": "📲 Mandar no WhatsApp", "url": "https://wa.me/?text=" + quote(texto_oferta(o))},
     ]]}
     base = f"https://api.telegram.org/bot{token}"
     for chat in chats:
@@ -154,8 +229,8 @@ def enviar_telegram(o, palavra):
             print(f"[erro] Telegram ({chat}): {r.text[:200]}")
 
 
-def enviar_whatsapp(o, palavra):
-    texto = texto_oferta(o, palavra)
+def enviar_whatsapp(o):
+    texto = texto_oferta(o)
 
     # Opção A: CallMeBot (grátis, manda só pro SEU número)
     fone, chave = os.getenv("CALLMEBOT_PHONE"), os.getenv("CALLMEBOT_APIKEY")
@@ -165,9 +240,9 @@ def enviar_whatsapp(o, palavra):
         if not r.ok:
             print(f"[erro] CallMeBot: {r.text[:200]}")
 
-    # Opção B: Whapi.cloud (posta em GRUPOS e números; tem plano grátis de teste)
-    token, destinos = os.getenv("WHAPI_TOKEN"), os.getenv("WHAPI_TO", "")
-    for para in [d.strip() for d in destinos.split(",") if d.strip()]:
+    # Opção B: Whapi.cloud (posta em GRUPOS e números; tem teste grátis)
+    token = os.getenv("WHAPI_TOKEN")
+    for para in [d.strip() for d in os.getenv("WHAPI_TO", "").split(",") if d.strip()]:
         if not token:
             break
         corpo = {"to": para, "caption": texto, "media": o["imagem"]} if o["imagem"] else {"to": para, "body": texto}
@@ -194,32 +269,39 @@ def main():
     teste = "--teste" in sys.argv
     config = yaml.safe_load(ARQ_CONFIG.read_text(encoding="utf-8"))
     vistos = carregar_vistos()
-    primeira_vez = not vistos
-    vistos = vistos or []
     ja_vi = set(vistos)
 
-    ofertas = ler_feeds(config)
-    novas = [o for o in ofertas if o["id"] and o["id"] not in ja_vi]
-    print(f"{len(ofertas)} ofertas lidas, {len(novas)} novas")
+    todos = garimpar_shopee(config) + garimpar_feeds(config)
 
-    achados = [(o, p) for o in novas if (p := combina(o, config))]
+    # tira repetidos (o mesmo produto pode aparecer em duas palavras)
+    unicos = {}
+    for o in todos:
+        if o["id"] and o["link"]:
+            unicos.setdefault(o["id"], o)
+    novos = [o for o in unicos.values() if o["id"] not in ja_vi]
+    novos.sort(key=lambda o: o.get("desconto") or 0, reverse=True)  # maiores descontos primeiro
+    print(f"{len(unicos)} ofertas boas encontradas, {len(novos)} novas")
 
-    if primeira_vez and not teste:
+    if not vistos and not teste:
         print("Primeira execução: só memorizando as ofertas atuais (sem enviar) pra não fazer flood.")
-        achados = []
+        enviar = []
+    else:
+        enviar = novos[: config.get("max_por_rodada", 10)]
 
-    limite = config.get("max_por_rodada", 15)
-    for o, palavra in reversed(achados[:limite]):  # mais antiga primeiro, pra ler em ordem no chat
-        print(f"  ✔ [{palavra}] {o['titulo']} - {formatar_preco(o['preco'])}")
+    for o in enviar:
+        print(f"  ✔ [{o['loja']}] {o['titulo'][:70]} - {formatar_preco(o['preco'])} (-{o.get('desconto') or 0}%)")
         if not teste:
-            enviar_telegram(o, palavra)
-            enviar_whatsapp(o, palavra)
+            enviar_telegram(o)
+            enviar_whatsapp(o)
+            time.sleep(1)  # não estourar o limite do Telegram
 
-    if not achados:
-        print("Nenhuma oferta nova bateu com os filtros.")
+    if not enviar:
+        print("Nada novo pra enviar.")
 
     if not teste:
-        salvar_vistos(vistos + [o["id"] for o in novas])
+        # só marca como visto o que foi enviado (ou tudo, na 1ª vez); o resto fica pra próxima rodada
+        marcar = novos if not vistos else enviar
+        salvar_vistos(vistos + [o["id"] for o in marcar])
 
 
 if __name__ == "__main__":
