@@ -4,31 +4,34 @@
 #  (Tokens e senhas NÃO vão aqui: ficam nos "Secrets" do GitHub)
 # ============================================================
 
-# De onde o bot lê as promoções (qualquer feed RSS funciona)
-feeds:
-  - nome: Oferta Esperta
-    url: https://www.ofertaesperta.com/feed
+# Desconto mínimo (%) pra uma oferta ser enviada.
+# Cada filtro abaixo pode ter o seu próprio "desconto_min".
+desconto_min: 20
 
-# O que você quer garimpar.
-# Cada filtro dispara se o título tiver QUALQUER uma das palavras.
-# preco_max é opcional: ignora ofertas acima desse valor.
-# Maiúsculas e acentos não importam ("fritadeira" pega "Fritadeira").
+# O que garimpar. O bot pesquisa CADA palavra na Shopee.
+#   preco_max:    opcional, ignora acima desse valor
+#   desconto_min: opcional, sobrescreve o padrão lá de cima
+# Maiúsculas e acentos não importam.
 filtros:
   - palavras: ["air fryer", "fritadeira eletrica"]
     preco_max: 400
 
-  - palavras: ["rtx 4060", "rtx 5060", "rtx 5070", "placa de video"]
+  - palavras: ["fone bluetooth", "smartwatch"]
+    desconto_min: 40
 
-  - palavras: ["ssd", "nvme"]
+  - palavras: ["ssd", "memoria ram"]
     preco_max: 500
 
-  - palavras: ["ps5", "playstation 5", "nintendo switch", "xbox series"]
+  - palavras: ["mouse gamer", "teclado mecanico"]
 
   - palavras: ["smart tv", "monitor gamer"]
     preco_max: 2500
 
 # Se o título tiver alguma destas, a oferta é descartada
-excluir: ["usado", "recondicionado", "capa", "pelicula", "suporte para"]
+excluir: ["usado", "recondicionado", "capa", "pelicula", "replica"]
 
-# Máximo de mensagens por rodada (evita flood se aparecer muita coisa)
-max_por_rodada: 15
+# Máximo de mensagens por rodada (o que sobrar vai na próxima)
+max_por_rodada: 10
+
+# Feeds RSS extras (opcional). Atenção: links de feeds NÃO têm sua comissão.
+feeds: []
