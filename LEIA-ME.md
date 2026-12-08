@@ -1,68 +1,55 @@
 # 🪙 Garimpeiro de Promoções
 
-O bot lê feeds de promoções a cada 10 minutos, filtra pelas palavras que você escolheu
-e manda as ofertas no **Telegram** e no **WhatsApp**. Ele roda de graça no GitHub Actions, 24h, com o PC desligado.
+A cada 10 minutos, o bot pesquisa as suas palavras-chave **direto na Shopee**, pela API oficial de afiliados.
+Ele separa as ofertas com bom desconto e manda no **Telegram** e no **WhatsApp**, sempre com o **seu link de afiliado**:
+quem comprar por ele gera comissão para você. Roda de graça no GitHub Actions, 24h.
 
 ```
-feeds RSS  ──►  filtro (palavras + preço máx)  ──►  Telegram (com botão "Mandar no WhatsApp")
-                                                └─►  WhatsApp (CallMeBot / Whapi / Evolution)
+Shopee (API de afiliados) ──► filtro (desconto mín. + preço máx.) ──► Telegram (+ botão "Mandar no WhatsApp")
+                                                                   └─► WhatsApp (opcional)
 ```
 
 ---
 
 ## 1. Escolher o que garimpar
-Edite o [config.yaml](config.yaml): palavras-chave, preço máximo e palavras que você quer bloquear.
-Dá pra adicionar outros feeds RSS na lista `feeds`.
+Edite o [config.yaml](config.yaml): palavras-chave, desconto mínimo, preço máximo e palavras bloqueadas.
 
-Para testar no PC sem enviar nada:
+## 2. Liberar a API de afiliados da Shopee
+1. Entre no painel de afiliados: <https://affiliate.shopee.com.br>.
+2. Procure a seção **Open API**. Normalmente fica no menu lateral ou no seu perfil.
+3. Peça o acesso. A Shopee analisa o pedido, e isso pode levar alguns dias.
+4. Depois de aprovado, copie o **App ID** e o **Secret** (ou "Senha").
+
+## 3. Cadastrar os Secrets no GitHub
+No repositório, vá em **Settings → Secrets and variables → Actions → New repository secret**:
+
+| Name | Valor |
+|---|---|
+| `TELEGRAM_TOKEN` | token do @BotFather ✅ (já cadastrado) |
+| `TELEGRAM_CHAT_IDS` | seu chat id ✅ (já cadastrado) |
+| `SHOPEE_APP_ID` | App ID da Open API da Shopee |
+| `SHOPEE_SECRET` | Secret da Open API da Shopee |
+
+## 4. Rodar
+Vá em **Actions → Garimpar promoções → Run workflow**.
+Na primeira execução com a Shopee ligada, o bot só memoriza as ofertas atuais, para não encher seu chat.
+Depois disso, ele manda só o que for novo, com os maiores descontos primeiro.
+Se um produto que ele já mandou baixar mais de preço, ele avisa de novo.
+
+---
+
+## WhatsApp (opcional)
+Cada mensagem no Telegram tem o botão **📲 Mandar no WhatsApp**, que abre o WhatsApp com a oferta pronta para encaminhar a um grupo.
+Se quiser postar no WhatsApp de forma automática, cadastre os secrets de uma destas opções:
+- **CallMeBot** (grátis, manda só para o seu número): `CALLMEBOT_PHONE` e `CALLMEBOT_APIKEY`
+- **Whapi.cloud** (posta em grupos, tem teste grátis): `WHAPI_TOKEN` e `WHAPI_TO`
+- **Evolution API** (você hospeda): `EVOLUTION_URL`, `EVOLUTION_APIKEY`, `EVOLUTION_INSTANCE` e `EVOLUTION_TO`
+
+> ⚠️ Use um número secundário para automatizar o WhatsApp. Mandar muita mensagem automática pode fazer o WhatsApp banir o número.
+
+## Testar no PC
 ```
 pip install -r requirements.txt
 python garimpeiro.py --teste
 ```
-
-## 2. Telegram (grátis, uns 3 minutos)
-1. No Telegram, fale com o **@BotFather**, mande `/newbot` e siga os passos. Ele te dá um **token**.
-2. Descubra o **chat id**, que é o lugar para onde o bot vai mandar as ofertas:
-   - **Pra você:** mande um "oi" pro seu bot e abra `https://api.telegram.org/bot<TOKEN>/getUpdates`. O número em `"chat":{"id":...}` é o chat id.
-   - **Grupo:** adicione o bot no grupo, mande uma mensagem lá e use o mesmo link (o id do grupo começa com `-`).
-   - **Canal:** coloque o bot como administrador do canal e use `@nomedocanal` como id.
-3. Dá pra mandar para vários lugares ao mesmo tempo: separe os ids por vírgula, por exemplo `123456,-100987654,@meucanal`.
-
-Cada oferta chega com foto, preço e dois botões: **🛒 Ver oferta** e **📲 Mandar no WhatsApp**.
-O segundo botão abre o WhatsApp com a mensagem pronta, aí é só escolher o grupo.
-
-## 3. WhatsApp: escolha UMA opção (ou nenhuma)
-O WhatsApp não tem API grátis e oficial para grupos. Estas são as alternativas:
-
-| Opção | Custo | Manda para | Dificuldade |
-|---|---|---|---|
-| **A. CallMeBot** | grátis | só o **seu** número | fácil |
-| **B. Whapi.cloud** | tem teste grátis, depois é pago | **grupos**, canais e números | fácil |
-| **C. Evolution API** | grátis, mas você hospeda num servidor | **grupos** e números | difícil |
-| *Botão do Telegram* | grátis | qualquer grupo, com 1 toque seu | nenhuma |
-
-- **A. CallMeBot:** adicione o número que aparece em <https://www.callmebot.com/blog/free-api-whatsapp-messages/> nos contatos e mande a mensagem de ativação que o site indica. Você recebe uma apikey.
-  Secrets: `CALLMEBOT_PHONE` (ex.: `5511999998888`) e `CALLMEBOT_APIKEY`.
-- **B. Whapi.cloud:** crie a conta, conecte seu WhatsApp pelo QR code e copie o token.
-  Secrets: `WHAPI_TOKEN` e `WHAPI_TO` (ex.: `5511999998888` ou o id de um grupo, `120363xxxx@g.us`, que aparece no painel deles).
-- **C. Evolution API:** secrets `EVOLUTION_URL`, `EVOLUTION_APIKEY`, `EVOLUTION_INSTANCE` e `EVOLUTION_TO`.
-
-> ⚠️ Use um número secundário para automatizar o WhatsApp. Mandar muita mensagem automática pode fazer o WhatsApp banir o número.
-
-## 4. Colocar para rodar 24h no GitHub
-1. Crie uma conta em <https://github.com> e um repositório novo (pode ser **privado**).
-2. Envie para ele todos os arquivos desta pasta, **incluindo a pasta `.github`**.
-   - Pelo site: **Add file → Upload files**. Arraste tudo. Se a pasta `.github` não for junto, crie o arquivo `.github/workflows/garimpar.yml` pelo botão **Add file → Create new file** e cole o conteúdo.
-3. No repositório, vá em **Settings → Secrets and variables → Actions → New repository secret** e crie:
-   - `TELEGRAM_TOKEN`
-   - `TELEGRAM_CHAT_IDS`
-   - e os secrets da opção de WhatsApp que você escolheu
-4. Abra a aba **Actions**, clique em **Garimpar promoções** e depois em **Run workflow**.
-
-Na **primeira execução** o bot só memoriza as ofertas que já estão no feed e não manda nada, para não encher seu chat.
-A partir daí ele só avisa o que for novo.
-
-## Dicas
-- Para mudar as palavras, é só editar o `config.yaml` no próprio site do GitHub (ícone de lápis).
-- Para mudar a frequência, edite o `cron` no `garimpar.yml`. O mínimo é 5 minutos, e o GitHub costuma atrasar alguns minutos.
-- Se algo der errado, veja o log em **Actions → clique na execução**.
+No PC, o bot lê as chaves das variáveis de ambiente `SHOPEE_APP_ID` e `SHOPEE_SECRET`.
