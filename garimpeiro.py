@@ -288,6 +288,159 @@ def enviar_whatsapp(o):
             print(f"[erro] Evolution ({para}): {r.text[:200]}")
 
 
+# ---------------------------------------------------------------- Mercado Livre: modo "cola o link"
+# Você manda links do ML pro bot no privado do Telegram; ele põe sua etiqueta de afiliado e posta.
+
+RE_URL = re.compile(r"https?://[^\s<>\"']+")
+RE_ML = re.compile(r"(^|\.)(mercadolivre\.com\.br|mercadolivre\.com|mercadolibre\.com|meli\.la)$")
+RE_MLB = re.compile(r"MLB-?(\d{6,})", re.I)
+PARAMS_LIXO = re.compile(r"^(matt_|utm_|tracking_id$|ref$|forceInApp$|source$|position$|search_layout$|type$|reco_)")
+
+
+def eh_link_ml(url):
+    from urllib.parse import urlsplit
+    return bool(RE_ML.search(urlsplit(url).hostname or ""))
+
+
+def resolver_link_curto(url):
+    """meli.la / mercadolivre.com/sec viram o link do produto. Segue só os redirecionamentos, sem abrir a página."""
+    for _ in range(5):
+        try:
+            r = requests.head(url, allow_redirects=False, headers=UA, timeout=10)
+        except requests.RequestException:
+            break
+        destino = r.headers.get("Location")
+        if r.status_code not in (301, 302, 303, 307, 308) or not destino:
+            break
+        url = requests.compat.urljoin(url, destino)
+        if RE_MLB.search(url):
+            break
+    return url
+
+
+def etiquetar_ml(url, config):
+    """Tira rastreios de terceiros e põe SUA etiqueta (matt_word / matt_tool)."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+    ml = config.get("mercadolivre") or {}
+    if not (ml.get("matt_word") and ml.get("matt_tool")):
+        return url
+    p = urlsplit(url)
+    if (p.hostname or "").endswith("meli.la"):
+        return url  # link curto que não deu pra abrir: deixa como veio
+    qs = [(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not PARAMS_LIXO.match(k)]
+    qs += [("matt_word", str(ml["matt_word"])), ("matt_tool", str(ml["matt_tool"]))]
+    return urlunsplit((p.scheme, p.netloc, p.path, urlencode(qs), ""))
+
+
+def dados_pagina_ml(url):
+    """Tenta pegar título/foto/preço da página. O ML costuma bloquear o GitHub: aí volta vazio."""
+    try:
+        r = requests.get(url, headers=UA, timeout=10)
+        if not r.ok:
+            return {}
+    except requests.RequestException:
+        return {}
+    def meta(prop):
+        m = re.search(rf'<meta[^>]+(?:property|name)="{prop}"[^>]+content="([^"]+)"', r.text)
+        return html.unescape(m.group(1)).strip() if m else None
+    preco = meta("product:price:amount")
+    try:
+        preco = float(preco) if preco else None
+    except ValueError:
+        preco = None
+    titulo = meta("og:title")
+    if titulo:
+        titulo = re.sub(r"\s*\|\s*Mercado Livre.*$", "", titulo)
+    return {"titulo": titulo, "imagem": meta("og:image"), "preco": preco}
+
+
+def admins_telegram():
+    """Quem pode mandar link pro bot: os chats privados (IDs positivos) do TELEGRAM_CHAT_IDS."""
+    extra = os.getenv("TELEGRAM_ADMIN_IDS", "")
+    ids = [c.strip() for c in (os.getenv("TELEGRAM_CHAT_IDS", "") + "," + extra).split(",") if c.strip()]
+    return {c for c in ids if c.lstrip("-").isdigit() and not c.startswith("-")}
+
+
+def responder_telegram(chat, texto):
+    token = os.getenv("TELEGRAM_TOKEN")
+    try:
+        requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                      data={"chat_id": chat, "text": texto, "disable_web_page_preview": "true"}, timeout=20)
+    except requests.RequestException:
+        pass
+
+
+def ofertas_coladas(texto, config):
+    """Transforma uma mensagem sua em ofertas do ML. O texto que vier junto vira a descrição."""
+    links = [u.rstrip(").,;!") for u in RE_URL.findall(texto)]
+    links = [u for u in links if eh_link_ml(u)]
+    descricao = RE_URL.sub("", texto).strip()
+    linhas = [l.strip() for l in descricao.splitlines() if l.strip()]
+    preco_txt = extrair_preco(descricao)
+    titulo_txt = next((l for l in linhas if not extrair_preco(l)), None) or (linhas[0] if linhas else None)
+    ofertas = []
+    for url in links:
+        final = resolver_link_curto(url)
+        pagina = dados_pagina_ml(final) if not titulo_txt or not preco_txt else {}
+        mlb = RE_MLB.search(final)
+        ofertas.append({
+            "id": f"ml:{mlb.group(1)}" if mlb else f"ml:{final}",
+            "titulo": titulo_txt or pagina.get("titulo") or "Oferta no Mercado Livre",
+            "link": etiquetar_ml(final, config),
+            "preco": preco_txt or pagina.get("preco"),
+            "preco_antigo": None,
+            "desconto": None,
+            "imagem": pagina.get("imagem"),
+            "loja": "Mercado Livre",
+            "palavra": "mercadolivre",
+        })
+    return ofertas
+
+
+def processar_links_ml(config, teste=False):
+    token = os.getenv("TELEGRAM_TOKEN")
+    if not token:
+        return
+    base = f"https://api.telegram.org/bot{token}"
+    try:
+        r = requests.get(f"{base}/getUpdates", params={"timeout": 0, "allowed_updates": '["message"]'}, timeout=20)
+        updates = r.json().get("result", [])
+    except Exception as e:
+        print(f"[ml] não consegui ler as mensagens do Telegram: {e}")
+        return
+    if not updates:
+        return
+    admins = admins_telegram()
+    for u in updates:
+        msg = u.get("message") or {}
+        chat = str((msg.get("chat") or {}).get("id", ""))
+        texto = msg.get("text") or msg.get("caption") or ""
+        if chat not in admins or not texto:
+            continue  # ignora estranhos e grupos
+        ofertas = ofertas_coladas(texto, config)
+        if not ofertas:
+            if "http" in texto:
+                responder_telegram(chat, "Esse link não é do Mercado Livre. Manda um link do app ou do site do ML.")
+            continue
+        for o in ofertas:
+            print(f"  ✔ [ML colado] {o['titulo'][:60]} -> {o['link'][:90]}")
+            if teste:
+                continue
+            for envio in (enviar_telegram, enviar_whatsapp):
+                try:
+                    envio(o)
+                except Exception as e:
+                    print(f"[erro] {envio.__name__}: {e}")
+            etiquetado = "com sua etiqueta" if "matt_word=" in o["link"] else "como veio (link curto)"
+            responder_telegram(chat, f"✅ Postado {etiquetado}:\n{o['titulo']}\n{o['link']}")
+    if not teste:
+        # confirma pro Telegram que já li até aqui (senão ele manda as mesmas mensagens de novo)
+        try:
+            requests.get(f"{base}/getUpdates", params={"offset": updates[-1]["update_id"] + 1, "timeout": 0}, timeout=20)
+        except requests.RequestException:
+            pass
+
+
 # ---------------------------------------------------------------- principal
 
 def main():
@@ -295,6 +448,8 @@ def main():
     config = yaml.safe_load(ARQ_CONFIG.read_text(encoding="utf-8"))
     vistos = carregar_vistos()
     ja_vi = set(vistos)
+
+    processar_links_ml(config, teste)  # links do ML que você mandou pro bot vão primeiro
 
     todos = garimpar_shopee(config) + garimpar_feeds(config)
 
