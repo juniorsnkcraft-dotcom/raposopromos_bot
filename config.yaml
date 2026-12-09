@@ -36,7 +36,7 @@ filtros:
 
   - palavras: ["mouse gamer", "teclado mecanico"]
     preco_min: 40
-    excluir: ["mousepad", "mouse pad", "keycap", "keycaps", "apoio de pulso"]
+    excluir: ["mousepad", "mouse pad", "keycap", "keycaps", "apoio de pulso", "interruptor", "interruptores"]
 
   - palavras: ["smart tv", "monitor gamer"]
     preco_min: 400
