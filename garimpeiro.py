@@ -226,12 +226,20 @@ def enviar_telegram(o):
     for chat in chats:
         dados = {"chat_id": chat, "parse_mode": "HTML", "reply_markup": json.dumps(botoes)}
         if o["imagem"]:
-            r = requests.post(f"{base}/sendPhoto", data={**dados, "photo": o["imagem"], "caption": legenda}, timeout=20)
-            if r.ok:
-                continue  # se a foto falhar, cai pro texto puro abaixo
-        r = requests.post(f"{base}/sendMessage", data={**dados, "text": legenda}, timeout=20)
-        if not r.ok:
-            print(f"[erro] Telegram ({chat}): {r.text[:200]}")
+            try:
+                # o Telegram baixa a foto da Shopee antes de responder: pode demorar
+                r = requests.post(f"{base}/sendPhoto", data={**dados, "photo": o["imagem"], "caption": legenda}, timeout=60)
+                if r.ok:
+                    continue
+                print(f"[aviso] foto recusada pelo Telegram, mandando só texto: {r.text[:150]}")
+            except requests.RequestException as e:
+                print(f"[aviso] foto demorou demais ({e.__class__.__name__}), mandando só texto")
+        try:
+            r = requests.post(f"{base}/sendMessage", data={**dados, "text": legenda}, timeout=30)
+            if not r.ok:
+                print(f"[erro] Telegram ({chat}): {r.text[:200]}")
+        except requests.RequestException as e:
+            print(f"[erro] Telegram ({chat}): {e}")
 
 
 def enviar_whatsapp(o):
@@ -296,8 +304,11 @@ def main():
     for o in enviar:
         print(f"  ✔ [{o['loja']}] {o['titulo'][:70]} - {formatar_preco(o['preco'])} (-{o.get('desconto') or 0}%)")
         if not teste:
-            enviar_telegram(o)
-            enviar_whatsapp(o)
+            for envio in (enviar_telegram, enviar_whatsapp):
+                try:
+                    envio(o)
+                except Exception as e:  # uma oferta com problema não derruba as outras
+                    print(f"[erro] {envio.__name__}: {e}")
             time.sleep(1)  # não estourar o limite do Telegram
 
     if not enviar:
