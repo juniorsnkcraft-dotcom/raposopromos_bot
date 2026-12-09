@@ -48,9 +48,10 @@ def tem_palavra(palavra, texto_normalizado):
     return re.search(r"\b" + re.escape(normalizar(palavra)) + r"\b", texto_normalizado) is not None
 
 
-def excluida(titulo, config):
+def excluida(titulo, config, filtro=None):
     t = normalizar(titulo)
-    return any(tem_palavra(x, t) for x in config.get("excluir", []))
+    proibidas = list(config.get("excluir") or []) + list((filtro or {}).get("excluir") or [])
+    return any(tem_palavra(x, t) for x in proibidas)
 
 
 def extrair_preco(txt: str):
@@ -118,7 +119,10 @@ def garimpar_shopee(config):
     achados = []
     for f in config.get("filtros", []):
         teto = f.get("preco_max")
+        piso = f.get("preco_min")
         desc_min = f.get("desconto_min", desconto_padrao)
+        nota_min = f.get("nota_min", config.get("nota_min", 0))
+        vendas_min = f.get("vendas_min", config.get("vendas_min", 0))
         for palavra in f["palavras"]:
             produtos = None
             for tentativa in range(3):  # a Shopee às vezes devolve "System Error" se pedir rápido demais
@@ -134,9 +138,17 @@ def garimpar_shopee(config):
                 titulo = p.get("productName", "")
                 preco = float(p.get("priceMin") or 0) or None
                 desconto = int(p.get("priceDiscountRate") or 0)
-                if not tem_palavra(palavra, normalizar(titulo)) or excluida(titulo, config):
+                if not tem_palavra(palavra, normalizar(titulo)) or excluida(titulo, config, f):
                     continue
                 if desconto < desc_min or (teto and preco and preco > teto):
+                    continue
+                if piso and (not preco or preco < piso):  # barato demais = acessório ou golpe
+                    continue
+                try:
+                    nota, vendas = float(p.get("ratingStar") or 0), int(p.get("sales") or 0)
+                except (TypeError, ValueError):
+                    nota, vendas = 0.0, 0
+                if nota < nota_min or vendas < vendas_min:
                     continue
                 antigo = round(preco / (1 - desconto / 100), 2) if preco and 0 < desconto < 100 else None
                 achados.append({
