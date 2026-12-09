@@ -120,10 +120,15 @@ def garimpar_shopee(config):
         teto = f.get("preco_max")
         desc_min = f.get("desconto_min", desconto_padrao)
         for palavra in f["palavras"]:
-            try:
-                produtos = shopee_buscar(palavra)
-            except Exception as e:
-                print(f"[shopee] erro buscando '{palavra}': {e}")
+            produtos = None
+            for tentativa in range(3):  # a Shopee às vezes devolve "System Error" se pedir rápido demais
+                time.sleep(2 + tentativa * 4)
+                try:
+                    produtos = shopee_buscar(palavra)
+                    break
+                except Exception as e:
+                    print(f"[shopee] erro buscando '{palavra}' (tentativa {tentativa + 1}/3): {e}")
+            if produtos is None:
                 continue
             for p in produtos:
                 titulo = p.get("productName", "")
