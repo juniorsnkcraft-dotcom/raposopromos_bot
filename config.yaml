@@ -48,6 +48,13 @@ excluir: ["usado", "recondicionado", "capa", "capinha", "pelicula", "replica",
           "case", "acessorio", "acessorios", "suporte para", "suporte de parede",
           "suporte fixo", "suporte articulado", "suporte tv"]
 
+# Mercado Livre - modo "cola o link":
+# mande um link do ML pro bot no privado do Telegram (pode escrever nome e preço junto).
+# Na próxima rodada ele troca pela sua etiqueta de afiliado e posta.
+mercadolivre:
+  matt_word: "rj20250123091738"
+  matt_tool: "30033485"
+
 # Máximo de mensagens por rodada (o que sobrar vai na próxima)
 max_por_rodada: 10
 
