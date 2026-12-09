@@ -1,3 +1,58 @@
+# =========================================================
+#  CONFIGURAÇÃO DO GARIMPEIRO
+#  Edite este arquivo para escolher o que o bot procura.
+#  (Tokens e senhas NÃO vão aqui: ficam nos "Secrets" do GitHub)
+# ============================================================
+
+# Desconto mínimo (%) pra uma oferta ser enviada.
+# Cada filtro abaixo pode ter o seu próprio "desconto_min".
+desconto_min: 20
+
+# Qualidade mínima do anúncio na Shopee (evita golpe e produto falsificado)
+nota_min: 4.5      # estrelas
+vendas_min: 10     # vendidos
+
+# O que garimpar. O bot pesquisa CADA palavra na Shopee.
+#   preco_min:    opcional, ignora abaixo desse valor (corta acessórios baratos)
+#   preco_max:    opcional, ignora acima desse valor
+#   desconto_min: opcional, sobrescreve o padrão lá de cima
+#   excluir:      opcional, palavras proibidas só nesse filtro
+# Maiúsculas e acentos não importam.
+filtros:
+  - palavras: ["air fryer", "fritadeira eletrica"]
+    preco_min: 150
+    preco_max: 400
+    excluir: ["forma", "formas", "papel", "tapete", "cesto", "bandeja", "grelha", "assadeira", "pegador"]
+
+  - palavras: ["fone bluetooth", "smartwatch"]
+    desconto_min: 40
+    preco_min: 40
+    excluir: ["pulseira", "estojo", "almofada", "espuma", "carregador", "protetor"]
+
+  - palavras: ["ssd", "memoria ram"]
+    preco_min: 80
+    preco_max: 500
+    excluir: ["gaveta", "adaptador", "dissipador", "hdd", "estado solido portatil"]
+
+  - palavras: ["mouse gamer", "teclado mecanico"]
+    preco_min: 40
+    excluir: ["mousepad", "mouse pad", "keycap", "keycaps", "apoio de pulso"]
+
+  - palavras: ["smart tv", "monitor gamer"]
+    preco_min: 400
+    preco_max: 2500
+    excluir: ["controle", "antena", "conversor", "receptor", "tv box", "braco", "cabo"]
+
+# Se o título tiver alguma destas, a oferta é descartada (vale pra todos os filtros)
+excluir: ["usado", "recondicionado", "capa", "capinha", "pelicula", "replica",
+          "case", "acessorio", "acessorios", "suporte para", "suporte de parede",
+          "suporte fixo", "suporte articulado", "suporte tv"]
+
+# Máximo de mensagens por rodada (o que sobrar vai na próxima)
+max_por_rodada: 10
+
+# Feeds RSS extras (opcional). Atenção: links de feeds NÃO têm sua comissão.
+feeds: []
 # ============================================================
 #  CONFIGURAÇÃO DO GARIMPEIRO
 #  Edite este arquivo para escolher o que o bot procura.
